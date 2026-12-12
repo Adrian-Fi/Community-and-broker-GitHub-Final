@@ -1,0 +1,434 @@
+---
+title: Communities and Brokers in the GitHub Developer Network
+author: "Adrian Fita"
+date: "`r Sys.Date()`"
+output: 
+  html_document:
+    theme: cosmo
+    highlight: tango
+    toc: TRUE
+    toc_float: TRUE
+    code_folding: show
+---
+
+
+```{r setup, echo = TRUE}
+#calling all the needed packages
+library(igraph)
+library(knitr)
+library(tidyverse)
+
+#Edges for my data
+git_edge <- read.csv("musae_git_edges.csv")
+
+#These are the node attributes
+git_node <- read.csv("musae_git_target.csv")
+
+#Now we want our graphing one so we will create a new one that uses git_edge
+git_hub <- graph_from_data_frame(git_edge, directed = FALSE)
+
+# The data used in this project comes from the GitHub Developer Social Network dataset included in the MUSAE collection. In this network, vertices
+# represent GitHub developers and edges represent mutual social connections between developers. The dataset also contains node attributes describing 
+# developer characteristics. The data were collected and published as part of the MUSAE benchmark datasets for network analysis research. The dataset 
+# used in this project consists of 37,700 developers and 289,003 connections. 
+# The data can be accessed at: https://snap.stanford.edu/data/github-social.html
+```
+
+
+# What is GitHub?
+
+GitHub is a site that allows developers to gather much like Stack Overflow in the sense that you can view someone’s code (if it's public). But, unlike Stack Overflow GitHub allows developers to create a repository. A repository is a space in which you can upload files and create applications with your code. So, when a developer creates a repository, this gives them the opportunity to invite other developers to join the repository and contribute to it by “pushing” changes (uploading them). GitHub has another feature that allows people to pull changes which ensures that they are working on the most up-to-date version of that repository. These repositories can range from small personal projects to very large projects involving hundreds of contributors and as developers work together they follow one another and if they have worked on one project with another developer they might share the same interests and continue to work on similar projects. The existence of many programming languages makes GitHub a complex network of collaboration to explore.
+  
+The goal of this project is to determine whether GitHub Developers naturally form communities and whether any developers act as brokers between those communities. These are the specific questions this project seeks to answer:
+1. Do GitHub developers naturally form communities within the network?
+2. Do certain developers act as brokers that connect multiple communiites together?
+
+# The data we are working with
+
+Now that we understand what GitHub is its important to get an overall understanding of the data that we will be working with. This GitHub data comes with two files one for the edges and the other for attributes for now we will focus on the file that contains the body of our graphs/data which is the file for edges. 
+
+### Where this data comes from?
+
+The GitHub social network dataset used in this project was originally published as part of the MUSAE project by Rozemberczki, Allen, and Sarkar (2019). It's important to know that every node that is present in this network is a developer and for a developer to be in this network they have to have at least 10 repositories that they have liked or worked on. Another important piece of information is that while everyone in this network is a developer not all developers are the same. Found in the attribute file there is a value that displays if the developer is a *Machine learning Dev* or if they are a *Web developer*. 
+
+## Brief overview
+
+Here are the important data points in a table
+
+```{r Kable/data frame}
+# Making a brief data frame that will display some of the important aspects of the github community
+stats <- data.frame(
+  Measures = c("Vertices", 
+               "Edges", 
+               "Density", 
+               "Transitivity",
+               "Components",
+               "Diameter",
+               "Mean Distance",
+               "Mean Degree"),
+  value = c(vcount(git_hub), 
+            ecount(git_hub), 
+            round(edge_density(git_hub) * 100, 2), 
+            round(transitivity(git_hub) * 100,2),
+            components(git_hub)$no,
+            diameter(git_hub),
+            round(mean_distance(git_hub),2),
+            round(mean(degree(git_hub)),2)
+            )
+)
+
+# we dont want scientific notation so set it to false and make sure values are seperated by a comma
+stats$value <- format(stats$value, scientific = FALSE, big.mark = ",")
+# and just call kable if the comma does not work in the stats$value add it to the kable call
+kable(format(stats,  big.mark = ","), caption = "Basic Network Statistics")
+```
+*(The density and transitivity are displayed as their percentages so 0.04% and 1.24% respectivly)*
+
+## What does this data tell us?
+
+  Well the data that is provided tells us that there is `r format(vcount(git_hub), big.mark = ",")` *Vertices* which is the number of unique developers present in the data set. When we look at *Edges*, this tells us that there are `r format(ecount(git_hub), big.mark = ",")` unique connections between developers throughout the network. *Density* is presented as a percentage which is `r round(edge_density(git_hub) * 100, 2)`% this tells us that of all the possible connections, only `r round(edge_density(git_hub) * 100, 2)`% are present. The *Transitivity* score tells us the percentage of complete triangles for example if developer A is connected to developer B and B is connected to developer C what is the likelihood that developer A and C are connected and that comes out to be `r round(transitivity(git_hub) * 100, 2)`%. When we look at *Components* this tells us if the network is one component or if it's split into multiple components and for this network it is `r components(git_hub)$no`. *Diameter* is the longest shortest path that is possible in the network and in this case it is `r diameter(git_hub)`. *Mean Distance* tells us the average number of steps it takes a developer to get to any other developer in the network which in this case it's `r round(mean_distance(git_hub), 2)` or less steps before they reach the target developer. *Mean Degree* tells us the average number of connections that a developer has. This includes all connections because the network is undirected.
+
+### What does this network look like?
+
+```{r Initial Plot, echo=FALSE}
+#I want to just plot the raw network
+set.seed(1989)
+plot(git_hub, vertex.size = 6, vertex.label = NA)
+```
+
+  As you can see the network itself is quite large and we know this to be true just by looking at the vertices and edges in the table but the issue that arises when working with such a large network is that there is no clear way to distinguish the communities at this level since there are simply too many nodes present.
+
+# Community Network Visualizations
+
+Now we are going to observe the network through two network algorithm we will use *Louvain* and *Fast Greedy* and while it would be nice to use Edge Betweenness it would take far too long to render it and as such we will be excluding it from this analysis
+
+
+```{r Community Detection}
+fg <- cluster_fast_greedy(git_hub)
+lv <- cluster_louvain(git_hub)
+#eb <- cluster_edge_betweenness(git_hub)
+# no edge betweenness since it will take forever to run it each time
+
+par(mfrow = c(1,2))
+
+set.seed(1989)
+plot(fg, git_hub, vertex.label = NA, vertex.size = 6, main = "Fast Greedy")
+
+set.seed(1989)
+plot(lv, git_hub, vertex.label = NA, vertex.size = 6, main = "Louvain")
+
+#plot(eb, git_hub, vertex.label = NA, vertex.size = 6, main = "Edge Betweenness")
+# edge betweenness has not rendered yet and I have been sitting here for 50+ minutes
+
+
+#The modularity and the size (how many communities are there in each algorithm)
+
+com_detect <- data.frame(
+  Measures = c(
+    "Modularity",
+    "Communities"
+  ),
+  FG = c(round(modularity(fg), 2),
+         length(fg)),
+  LV = c(round(modularity(lv), 2),
+         length(lv)
+         )
+  )
+
+kable(com_detect, caption = "Community Comparison")
+#membership()
+#sizes()
+```
+## Which algorithm will be used?
+
+  Like I mentioned earlier, it is very difficult to understand what is happening when examining the complete network. However, by comparing the results of the community detection algorithms, we can see that the overall modularity of *Louvain* is higher than *Fast Greedy*. In addition, Louvain identifies only 33 communities compared to 390 communities found by Fast Greedy. Because Louvain produces a higher modularity score which suggests that there is a stronger community structure present, while also generating a more manageable number of communities, it will be the community detection algorithm used throughout the remainder of this project. On top of this as I mentioned earlier the attribute file has two types of developers and I it would be great if we explore the differences in those two types of developers and see how they form communities and observe those differences.
+
+# Splitting the Developers
+
+Now we are going to do what I have previously mentioned we are going to be splitting the overall network by the developer type.
+
+```{r Splitting the developers}
+#filter out the machine learning developers
+ml_git_node <- git_node%>%
+  filter(ml_target == 1)
+
+#filter out the web developers
+wd_git_node <- git_node%>%
+  filter(ml_target == 0)
+
+# create a little temp value that will just store the ids for easier call ml
+ml_ids <- ml_git_node$id
+# this is the main new variable that will store it all we want only connections from devs in id_1 and id_2 so that this shows only connections from machine learning devs to machine learning devs
+ml_git_hub <- git_edge%>%
+  filter(id_1 %in% ml_ids &
+         id_2 %in% ml_ids)
+
+# another little temp value that will just store the ids for wb easier calling
+wd_ids <- wd_git_node$id
+# this is the exact same as the ml_git_hub in its function but only for web developers
+wd_git_hub <- git_edge%>%
+  filter(id_1 %in% wd_ids &
+         id_2 %in% wd_ids)
+
+ml_git_hub <- graph_from_data_frame(ml_git_hub, directed = FALSE)
+wd_git_hub <- graph_from_data_frame(wd_git_hub, directed = FALSE)
+
+par(mfrow = c(1,2))
+
+#plotting the machine learning
+set.seed(1989)
+plot(ml_git_hub, vertex.size = 6, vertex.label = NA, main = "machine learning")
+
+#plotting the web developers
+set.seed(1989)
+plot(wd_git_hub, vertex.size = 6, vertex.label = NA, main = "Web Developers")
+
+
+```
+```{r Kable stats for ml and wd}
+# we previously got the stats for the whole network now we want to compare the stats between the two graphs
+
+# Instead of creating multiple tables we are just going to make one table with all the values
+comparison <- data.frame(Measure = c(
+               "Vertices", 
+               "Edges", 
+               "Density", 
+               "Transitivity",
+               "Components",
+               "Diameter",
+               "Mean Distance",
+               "Mean Degree"),
+               "Machine Learning" = c(vcount(ml_git_hub), 
+            ecount(ml_git_hub), 
+            round(edge_density(ml_git_hub) * 100, 2), 
+            round(transitivity(ml_git_hub) * 100,2),
+            components(ml_git_hub)$no,
+            diameter(ml_git_hub),
+            round(mean_distance(ml_git_hub),2),
+            round(mean(degree(ml_git_hub)),2)
+            ),
+               "Web Developer" = c(vcount(wd_git_hub), 
+            ecount(wd_git_hub), 
+            round(edge_density(wd_git_hub) * 100, 2), 
+            round(transitivity(wd_git_hub) * 100,2),
+            components(wd_git_hub)$no,
+            diameter(wd_git_hub),
+            round(mean_distance(wd_git_hub),2),
+            round(mean(degree(wd_git_hub)),2)
+            )
+  )
+
+#format the kable with commas so the data is easy to read
+kable(format(comparison,  big.mark = ","))
+```
+
+## Observing the differences
+
+Let's look at the differences between the two groups. You might have noticed that the vertices of the two groups do not equal the total number of vertices found in the network, which is `r format(vcount(git_hub), big.mark = ",")`. This is because, in order to isolate the two developer types, both IDs must belong to their respective class. For example, a machine learning developer network checks whether both the origin *id* and target *id2* are machine learning developers. Therefore, the approximately 2,600 missing nodes are developers that do not connect a machine learning developer to another machine learning developer. The opposite is true for web developers.
+
+
+The overall number of edges is much lower than in the original network, but this makes sense since both groups lose many potential opportunities to connect. The higher density found in the machine learning network is somewhat surprising, but it also makes sense since the machine learning group is significantly smaller. Because there are fewer developers, the possibility of a larger proportion of paths being present is much higher, and the density score reflects this.
+
+The increase in transitivity as the size of the network decreased was not too surprising. However, seeing the machine learning developers' transitivity score of 3.38 was somewhat unexpected. Going into this analysis, I expected machine learning developers to be more interested in similar repositories and, as such I was expecting that they would be more connected to one another. But, seeing the transitivity score has challenged my assumption.
+
+Looking at components I was surprised to see that web developers only had 12 components I was expecting less since the original graph was only one component and the overwhelming majority of nodes are web developers.
+
+The diameter is fairly similar for both groups compared to the original network which is interesting to see. Mean distance is not that different for the web developers from the original but the mean distance for machine learning developers being one step higher does make sense since they don't have as many edges present. 
+
+Mean degree is another interesting variable to see since its not that different for the web developers from the original, but the change in mean degree for the machine learning developers is much larger. This change does make sense since there is fewer nodes, and significantly fewer edges.
+
+# What do the communities look like
+
+Now that we know the difference between the two networks its a good idea to redo the *Louvain* community detection algorithm just to see how communities from now
+
+```{r Community comparison}
+# We are now going to use louvain on the two separate groups
+lv_ml <- cluster_louvain(ml_git_hub)
+
+lv_wd <- cluster_louvain(wd_git_hub)
+
+# we want them side by side
+par(mfrow = c(1,2))
+
+#plotting the grapsh
+set.seed(1989)
+plot(lv_ml, ml_git_hub, vertex.size = 6, vertex.label = NA, main = "Louvain Machine Learning")
+
+set.seed(1989)
+plot(lv_wd, wd_git_hub, vertex.size = 6, vertex.label = NA, main = "Louvain Web Developer")
+
+# we will do a quick modularity and community detection check by making a data frame
+com_detect2 <- data.frame(
+  Measures = c(
+    "Modularity",
+    "Communities"
+  ),
+  "Machine Learning" = c(round(modularity(lv_ml), 2),
+         length(lv_ml)),
+  "Web Developer" = c(round(modularity(lv_wd), 2),
+         length(lv_wd)
+         )
+  )
+# now we will display it
+kable(com_detect2, caption = "Community Comparision")
+```
+## Community analysis
+  
+  Looking at the two networks the machine learning network modularity is higher
+  
+  than the web developer networks modularity this suggests that communities in the machine learning have a strong community structure which suggests that the communities are more clearly separated from one another.
+  
+  compared to the web developer network the number of communities found in either network is not surprising since machine learning had so many components in the first place what is surprising to see is that the number of components found in the web developer network is higher than the previous combined network and I would infer that this is because its not one component but rather 12 separate components so if we want to see the true amount of communities excluding the single nodes making their own communities in the web dev network it would be around 34 communities which is interesting to see.
+ 
+## Brokers
+
+  It is important to examine potential brokers within the overall network because these developers may serve as bridges that connect communities to one another.
+
+```{r Brokers in the Data}
+#now we want to get the betnweenness score for the overall community 
+V(git_hub)$bet <- betweenness(git_hub)
+
+#now we just want the top 20
+top20 <- order(
+  V(git_hub)$bet,
+  decreasing = TRUE
+)[1:20]
+
+#initial value for all the nodes
+V(git_hub)$size2 <- 6
+V(git_hub)$shape <- "circle"
+
+#now we want the brokers to have a different size
+V(git_hub)$size2[top20] <- scales::rescale(V(git_hub)$bet[top20], c(18,35))
+
+#now we want a different shape for the brokers we will have them be squares and non brokers are circles
+V(git_hub)$shape[top20] <- "square"
+# -------------------------------------------------------------------------
+
+set.seed(1989)
+broker_lay <- layout_with_fr(git_hub)
+par(mfrow = c(1,2))
+
+#original network
+plot(git_hub, vertex.color = membership(lv), vertex.size = 6, vertex.shape = "circle", vertex.label = NA, main = "Full GitHub Network")
+
+#Just broker network this will take just the brokers and their positions
+g_brokers <- induced_subgraph(
+  git_hub,
+  vids = top20
+)
+set.seed(1989)
+plot(g_brokers, layout = broker_lay[top20, ], vertex.color = membership(lv)[top20], vertex.size = V(git_hub)$size2[top20], vertex.label = membership(lv)[top20], main = "Top 20 Brokers")
+```
+
+
+
+*Now we make the plots with the three communities and observe them*
+*Decide if we want to separate the two classes machine learning and web developer*
+
+# Analysis
+
+*Go over all the entry level observations that I have made maybe present them in a table format kable?*
+
+# Brokerage analysis
+
+*We will look at centrality and betweenness and identify any of the nodes that serve as bridges or ones that find themselves in multiple communities*
+
+```{r Finding Brokers}
+# we want to make a data frame with all the developers and get their betweenness scores
+git_brokers <- data.frame(id = git_node$id,
+  Betweenness = round(betweenness(git_hub), 1),
+                          Degree = degree(git_hub),
+                          Community = membership(lv),
+                          Name = git_node$name)
+
+# now that we have all the developers with their betweenness scores we want to sort the brokers from highest scores to lowest
+
+top_20_git_brokers <- git_brokers%>%
+  left_join(git_node %>% 
+              select(id, ml_target),
+            by = "id")%>%
+# we also want to add a section that checks if they are machine learning dev or if they are just a web developer
+  mutate(
+    `Machine Learning Dev` = if_else(
+      ml_target == 1,
+     "Yes",
+      "No"))%>%
+  select(Name, Community, Degree, Betweenness, `Machine Learning Dev`)%>%
+  slice_max(n = 20, order_by = Betweenness)
+
+# now we want to call the data using kable to make a nice table also format with commas so that its easier to read.
+kable(format(top_20_git_brokers,  big.mark = ","), caption = "Top 20 git brokers")
+```
+This shows us the overall top 20 brokers but I think that we need to look into the numbers themselves and see the top preforming communities.
+
+## Looking into the community distribution of the brokers
+
+```{r top 20 brokers communities}
+# We have the top 20 now we want to count what communities they fall into
+table_for_top_20 <- top_20_git_brokers%>%
+  group_by(Community)%>%
+  summarise(Brokers = n(),
+            `Total Betweenness` = sum(Betweenness),
+            .groups = "drop"
+            )%>%
+  select(Community, Brokers, `Total Betweenness`)%>%
+  arrange(desc(`Total Betweenness`))
+
+#we need to format outside of kable or else it will throw up an error
+table_for_top_20$`Total Betweenness` <- format(table_for_top_20$`Total Betweenness`, big.mark = ",", scientific = FALSE)
+
+# now we just call the top 20
+kable(table_for_top_20, caption = "Distribution among communities")
+```
+
+It seems as though there is one community that has the highest total *Betweenness score* despite having a relatively small number of brokers. There also appears to be another community that contains many brokers. This suggests that the larger community itself may serve as a broker between communities rather than relying on individual developers alone.
+
+# Discussion
+
+The overall objective of this project was to answer two questions: whether GitHub developers naturally form communities and whether brokers exist between those communities. Based on the results of the community detection and brokerage analyses, the answer to both of those questions appears to be yes.
+
+## Community detection
+
+When we separated the two developer groups and we observed the differences between them through the use of the *Louvain* community detection algorithm, we noticed that the machine learning network was much smaller. The density found in the machine learning network was higher, It was interesting to note that the machine learning group contained a greater amount of components. The machine learning networks modualarity score was much higher than the web developer network this suggests a more clearly defined community structure than what is found in the web developer network. So while not all machine learning developers interact with one another, they do tend to form stronger and more distinct communities when they do connect.
+
+## Brokerage analysis
+
+The brokerage analysis suggests that a small number of developers play an important role when it comes to connecting different parts of the network. Some of these developers such as *moxiaonai*, appear to be particularly influential. In this analysis, *moxiaonai* had the highest betweenness score in the entire data set, suggesting that many of the shortest paths in the network pass through this developer. As a result this developer appears to serve as one of the most important bridges between communities.
+
+The brokerage analysis also suggests that brokerage might not exist only at the individual level. Several of the top brokers belong to the same community. This suggests that larger communities may themselves act as brokers between other communities rather than relying solely on individual developers.
+
+## Why does this all matter?
+
+These finding suggest that the collaboration found on GitHub is not random. Rather developers organize themselves into communities based on their own interests, there seems to be a small number of developers who help to connect those communities together. If we are able to understand the broader 
+
+## Limitations
+
+As a single researcher, I was not able to explore everything that I found interesting within this data set. One of those limitations is that I planned on looking into what the developers interests were but I was unable to do this since data set only had one clear classification which divided developers between machine learning and web development. Time is very large constraint and I was unable to preform the edge-betweenness community detection algorithm I believe that it could have been interesting but I am unable to comment on that since I have not been able to run it with this data set as of now.
+
+# Final Summary
+
+We now know that GitHub developers naturally form communities and that brokers do exist and they do play a large role in connecting communities together. It is also important to consider the possibility that communities themselves can serve as brokers or bridges between other communities. This suggests that brokerage may exist not only at the individual developer level but also at the community level.
+
+# References
+
+Main data set:
+
+Rozembreczki, B., Allen, C., & Sarkar, R. (2019). *Multi-scale Attributed Node Embedding.* https://arxiv.org/abs/1909.13021
+
+MUSAE Project Repository. *GitHub.* https://github.com/benedekrozemberczki/MUSAE
+
+SNAP GitHub Social Network Dataset. *Stanford Network Analysis Project(SNAP)* https://snap.stanford.edu/data/github-social.html
+
+# Acknowledgements
+
+I would like thank Professor Ferrare who provided additional resources on their github site as well as providing code to a super node function while that was not used in this analysis it was helpful when I was understanding the data and how communities form. I would also like to thank Professor Ferrare for talking with me about my project and suggesting ideas for what I can add and he also suggested many ideas on how I could improve this project.
+
+GitHub site: https://jjferrare.github.io/analyzing-networks/
+
+I would also like to acknowledge the use of artificial intelligence tools during this project. AI was used to assist me with locating documentation. AI was used at the very end of this project just to double check for any grammatical errors for my observation sections as well as discussion and summary. Other than locating documentation and checking my grammar everything else was done by hand.
+
+Here are the sites that AI provided me for further help with syntax and coding methods.
+
+* https://cran.r-project.org/web/packages/igraph/vignettes/igraph.html
+* https://r.igraph.org/reference/ 
